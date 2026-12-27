@@ -1,0 +1,87 @@
+# G1 Multi-Instance Horizontal Scaling Topology:
+# - PostgreSQL shared database
+# - Redis 7 Pub/Sub fanning live balls, commentary, wickets, chat, leaderboard across 2 backend instances
+# - 2 Spring Boot WebSocket instances (backend-1, backend-2)
+# - Nginx load balancer + React PWA frontend
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: cricketlive
+      POSTGRES_USER: cricket
+      POSTGRES_PASSWORD: cricket_dev_password
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cricket -d cricketlive"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend-1:
+    build: ./backend
+    environment:
+      PORT: "8080"
+      INSTANCE_ID: "node-1"
+      DB_URL: "jdbc:postgresql://postgres:5432/cricketlive"
+      DB_USERNAME: "cricket"
+      DB_PASSWORD: "cricket_dev_password"
+      DB_DRIVER: "org.postgresql.Driver"
+      REDIS_ENABLED: "true"
+      REDIS_HOST: "redis"
+      REDIS_PORT: "6379"
+      REDIS_CHANNEL: "cricket:match-events"
+      JWT_SECRET: "change-this-production-secret-key-min-32-bytes-long"
+    ports:
+      - "8081:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  backend-2:
+    build: ./backend
+    environment:
+      PORT: "8080"
+      INSTANCE_ID: "node-2"
+      DB_URL: "jdbc:postgresql://postgres:5432/cricketlive"
+      DB_USERNAME: "cricket"
+      DB_PASSWORD: "cricket_dev_password"
+      DB_DRIVER: "org.postgresql.Driver"
+      REDIS_ENABLED: "true"
+      REDIS_HOST: "redis"
+      REDIS_PORT: "6379"
+      REDIS_CHANNEL: "cricket:match-events"
+      JWT_SECRET: "change-this-production-secret-key-min-32-bytes-long"
+    ports:
+      - "8082:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend-1
+      - backend-2
+
+volumes:
+  pgdata:
